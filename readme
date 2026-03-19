@@ -1,0 +1,3 @@
+Trabalho de programação paralela.
+Contém duas implementações para a solução do problema 'shortest superstring', uma sequencial e outra paralela.
+Contém, também, um relatório escrito em latex sobre os resultados.
