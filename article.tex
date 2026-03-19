@@ -1,0 +1,171 @@
+\documentclass[12pt]{article}
+\title{Relatório}
+\author{Lucas Araujo Lima}
+\date{\today}
+
+% \usepackage[scaled]{berasans}
+\usepackage[T1]{fontenc}
+\usepackage{listings}
+
+% \setmainfont{Cantarell}
+
+\begin{document}
+\maketitle
+
+\section{Kernel do algoritmo sequencial}
+\begin{lstlisting}[language=C++]
+auto
+shortest_superstring (Set <String> t) -> String
+{
+    if (empty (t)) return "" ;
+    while (at_least_two_elements_in (t)) {
+        t = pop_two_elements_and_push_overlap
+            ( t
+            , pair_of_strings_with_highest_overlap_value (t) ) ;
+    }
+    return first_element (t) ;
+}
+\end{lstlisting}
+A função $shortest\_superstring$ encontra, em cada iteração, a tupla
+$(a, b), b\neq a$ com maior overlap entre $a$ e $b$, isto é, com maior
+prefixo de $b$ igual a sufixo de $a$. Após encontrar $(a,b)$, remove-os
+do conjunto de strings e substitui-os pela string da sobreposição de
+$a$ com $b$. Isso é repetido até que haja apenas uma string, que é a
+shortest superstring.
+
+\section{Estratégia de paralelização}
+A estratégia escolhida foi paralelizar a busca pela tupla $(a,b)$.
+\begin{lstlisting}[language=C++]
+#pragma omp declare reduction(pair_reduction : \
+    Pair<Pair<String,String>, unsigned long int> :\
+    omp_out = omp_in.second > omp_out.second ? omp_in : omp_out)
+
+auto
+pair_of_strings_with_highest_overlap_value
+        (const Set <String>& ss) -> Pair <String, String>
+{
+    Pair <Pair <String, String>, unsigned long int>
+        highest_value_pair =
+        std::make_pair(std::make_pair(*ss.begin(), *(++ss.begin())),
+        overlap_value(*ss.begin(), *(++ss.begin())));
+    std::vector<String> ss_vec(ss.begin(), ss.end());
+    
+    #pragma omp parallel for \
+        reduction(pair_reduction: highest_value_pair)\
+        schedule(dynamic) 
+    for (const String& s1 : ss_vec) {
+        for (const String& s2 : ss_vec) {
+            if (s1 == s2) continue;
+
+            auto o_value = overlap_value(s1, s2);
+            if (o_value > highest_value_pair.second) 
+                highest_value_pair =
+                make_pair(make_pair(s1, s2), o_value);
+        }
+    }
+
+    return highest_value_pair.first;
+}
+\end{lstlisting}
+
+\section{Testes}
+Para os testes, foi desativado o clock dinâmico e ativado o modo
+performance. Os testes foram efetuados em notebook pessoal com AMD Ryzen 5
+7520U, as flags de compilação \texttt{-std=c++11 -Wall -O3} e SO Gentoo
+Linux com kernel versão linux-6.12.47-gentoo-dist. Cada combinação de
+número de threads e tamanho de entrada foi executada 25 vezes.
+
+A tabela a seguir mostra o tempo de execução da implementação paralela
+obtida nos testes.
+
+\begin{table}[htbp]
+\caption{Resultados dos testes}
+\begin{center}
+\begin{tabular}{| c | c c c c |} 
+    \hline
+    & 1 thread & 2 threads & 4 threads & 8 threads \\ [0.5ex] 
+    \hline
+    N=24  & $0.004s\pm 0.000s$ & $0.004s\pm 0.000s$ & $0.004s\pm 0.001s$ & $0.004s\pm 0.000s$ \\
+    \hline
+    N=120 & $0.187s\pm 0.002s$ & $0.098s\pm 0.002s$ & $0.054s\pm 0.001s$ & $0.049s\pm 0.016s$ \\ 
+    \hline
+    N=720 & $47.634s\pm 0.457s$ & $24.403s\pm 0.668s$ & $12.576s\pm 0.141s$ & $10.372s\pm 0.257s$ \\ 
+    \hline
+\end{tabular}
+\end{center}
+\end{table}
+
+\section{Tempo gasto em parte sequencial}
+Usando gprof, foi estimado que algoritmo sequencial tem 7.13\% de seu tempo
+ocupado por partes sequenciais. A seguir há o output simplificado de
+gprof. Funções com * no início da linha são as funções não paralelizáveis.
+
+{
+\tiny
+\begin{verbatim}
+  %   cumulative   self              self     total           
+ time   seconds   seconds    calls   s/call   s/call  name    
+ 42.80      4.68     4.68 124417198     0.00     0.00  all_suffixes 
+ 28.44      7.79     3.11 1002367498     0.00     0.00  _dl_relocate_static_pie 
+ 19.75      9.95     2.16 124417198     0.00     0.00  commom_suffix_and_prefix 
+*  7.04     10.72     0.77                             _init 
+  1.74     10.91     0.19      719     0.00     0.01  pair_of_strings_with_highest_overlap_value 
+  0.18     10.93     0.02                             is_prefix 
+*  0.09     10.94     0.01      719     0.00     0.00  overlap 
+*  0.00     10.94     0.00        1     0.00    10.15  shortest_superstring 
+*  0.00     10.94     0.00        1     0.00     0.00  read_strings_from_standard_input 
+\end{verbatim}
+}
+
+\section{Speedup máximo teorico}
+Utilizando a lei de Amdahl $S(p)=\frac{1}{\beta+\frac{1-\beta}{p}}$
+com $p$ tendendo ao infinito, obtemos que o speedup máximo é de
+aproximadamente 14.02.
+
+
+\section{Speedup e eficiência}
+A seguir estão as tabelas do speedup e eficiência da implementação
+paralela. A eficiência é menor para entradas muito pequenas e
+para testes com 8 threads. O algoritmo apresenta escalabilidade fraca. A
+baixa eficiência para instâncias pequenas se deve simplesmente ao fato
+de mais threads não terem benefícios maiores que o overhead, enquanto
+que a baixa eficiência nos testes de 8 threads se deve ao fato de o
+processador utilizado ter apenas 4 núcleos físicos.
+
+\begin{table}[htbp]
+\caption{Speedup}
+\begin{center}
+\begin{tabular}{| c | c c c c |} 
+    \hline
+    & 1 thread & 2 threads & 4 threads & 8 threads \\ [0.5ex] 
+    \hline
+    N=24  & 1 & 1 & 1 & 1 \\
+    \hline
+    N=120 & 1 & 1.9 & 3.46 & 3.81 \\ 
+    \hline
+    N=720 & 1 & 1.95 & 3.79 & 5.49 \\ 
+    \hline
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{table}[htbp]
+\caption{Eficiência}
+\begin{center}
+\begin{tabular}{| c | c c c c |} 
+    \hline
+    & 1 thread & 2 threads & 4 threads & 8 threads \\ [0.5ex] 
+    \hline
+    N=24  & 1 & 0.5 & 0.25 & 0.12 \\
+    \hline
+    N=120 & 1 & 0.95 & 0.86 & 0.48 \\ 
+    \hline
+    N=720 & 1 & 0.98 & 0.95 & 0.69 \\ 
+    \hline
+\end{tabular}
+\end{center}
+\end{table}
+
+
+
+\end{document}
